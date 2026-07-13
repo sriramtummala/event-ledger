@@ -1,7 +1,9 @@
 using AccountService.Data;
 using AccountService.Endpoints;
+using AccountService.Metrics;
 using AccountService.Services;
 using Microsoft.EntityFrameworkCore;
+using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using Serilog;
@@ -25,13 +27,18 @@ builder.Host.UseSerilog();
 
 builder.Services.AddDbContext<AccountDbContext>(options => options.UseInMemoryDatabase("AccountServiceDb"));
 builder.Services.AddScoped<AccountLedgerService>();
+builder.Services.AddSingleton<AccountServiceMetrics>();
 builder.Services.AddOpenApi();
 
 builder.Services.AddOpenTelemetry()
     .ConfigureResource(resource => resource.AddService(ServiceName))
     .WithTracing(tracing => tracing
         .AddAspNetCoreInstrumentation()
-        .AddConsoleExporter());
+        .AddConsoleExporter())
+    .WithMetrics(metrics => metrics
+        .AddMeter(AccountServiceMetrics.MeterName)
+        .AddAspNetCoreInstrumentation()
+        .AddPrometheusExporter());
 
 var app = builder.Build();
 
@@ -41,6 +48,8 @@ if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
 }
+
+app.MapPrometheusScrapingEndpoint("/metrics");
 
 app.MapAccountEndpoints();
 

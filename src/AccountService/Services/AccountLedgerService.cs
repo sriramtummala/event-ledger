@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using AccountService.Contracts;
 using AccountService.Data;
+using AccountService.Metrics;
 using AccountService.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -7,11 +9,13 @@ namespace AccountService.Services;
 
 public class InvalidTransactionException(string message) : Exception(message);
 
-public class AccountLedgerService(AccountDbContext db, ILogger<AccountLedgerService> logger)
+public class AccountLedgerService(AccountDbContext db, AccountServiceMetrics metrics, ILogger<AccountLedgerService> logger)
 {
     public async Task<(TransactionResponse Response, bool Created)> ApplyTransactionAsync(
         string accountId, ApplyTransactionRequest request, CancellationToken ct)
     {
+        var stopwatch = Stopwatch.StartNew();
+
         if (string.IsNullOrWhiteSpace(request.EventId))
             throw new InvalidTransactionException("eventId is required.");
         if (!Enum.TryParse<TransactionType>(request.Type, ignoreCase: true, out var type))
@@ -27,6 +31,8 @@ public class AccountLedgerService(AccountDbContext db, ILogger<AccountLedgerServ
         {
             logger.LogInformation("Duplicate transaction event {EventId} for account {AccountId} ignored", request.EventId, accountId);
             var balance = await ComputeBalanceAsync(existing.AccountId, ct);
+            metrics.RecordTransaction(existing.Type.ToString(), "duplicate");
+            metrics.RecordApplyDuration(stopwatch.Elapsed.TotalMilliseconds, "duplicate");
             return (ToResponse(existing, balance, isDuplicate: true), false);
         }
 
@@ -58,10 +64,14 @@ public class AccountLedgerService(AccountDbContext db, ILogger<AccountLedgerServ
             var raceWinner = await db.Transactions.AsNoTracking()
                 .FirstAsync(t => t.EventId == request.EventId, ct);
             var balance = await ComputeBalanceAsync(raceWinner.AccountId, ct);
+            metrics.RecordTransaction(raceWinner.Type.ToString(), "duplicate");
+            metrics.RecordApplyDuration(stopwatch.Elapsed.TotalMilliseconds, "duplicate");
             return (ToResponse(raceWinner, balance, isDuplicate: true), false);
         }
 
         var newBalance = await ComputeBalanceAsync(accountId, ct);
+        metrics.RecordTransaction(type.ToString(), "applied");
+        metrics.RecordApplyDuration(stopwatch.Elapsed.TotalMilliseconds, "applied");
         return (ToResponse(transaction, newBalance, isDuplicate: false), true);
     }
 

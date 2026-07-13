@@ -1,8 +1,10 @@
 using EventGateway.Clients;
 using EventGateway.Data;
 using EventGateway.Endpoints;
+using EventGateway.Metrics;
 using EventGateway.Services;
 using Microsoft.EntityFrameworkCore;
+using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using Polly;
@@ -29,6 +31,7 @@ builder.Host.UseSerilog();
 builder.Services.AddDbContext<EventDbContext>(options => options.UseInMemoryDatabase("EventGatewayDb"));
 builder.Services.AddScoped<EventService>();
 builder.Services.AddScoped<EventProcessingService>();
+builder.Services.AddSingleton<EventGatewayMetrics>();
 builder.Services.AddOpenApi();
 
 builder.Services.AddHttpClient<AccountServiceClient>(client =>
@@ -66,7 +69,12 @@ builder.Services.AddOpenTelemetry()
     .WithTracing(tracing => tracing
         .AddAspNetCoreInstrumentation()
         .AddHttpClientInstrumentation()
-        .AddConsoleExporter());
+        .AddConsoleExporter())
+    .WithMetrics(metrics => metrics
+        .AddMeter(EventGatewayMetrics.MeterName)
+        .AddAspNetCoreInstrumentation()
+        .AddHttpClientInstrumentation()
+        .AddPrometheusExporter());
 
 var app = builder.Build();
 
@@ -76,6 +84,8 @@ if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
 }
+
+app.MapPrometheusScrapingEndpoint("/metrics");
 
 app.MapEventEndpoints();
 
