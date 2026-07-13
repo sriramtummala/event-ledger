@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using EventGateway.Clients;
 using EventGateway.Contracts;
 using EventGateway.Data;
 using EventGateway.Services;
@@ -9,11 +10,11 @@ public static class EventEndpoints
 {
     public static void MapEventEndpoints(this WebApplication app)
     {
-        app.MapPost("/events", async (SubmitEventRequest request, EventService events, CancellationToken ct) =>
+        app.MapPost("/events", async (SubmitEventRequest request, EventProcessingService processor, CancellationToken ct) =>
         {
             try
             {
-                var (response, _, created) = await events.SubmitEventAsync(request, ct);
+                var (response, created) = await processor.SubmitAsync(request, ct);
                 return created
                     ? Results.Created($"/events/{response.EventId}", response)
                     : Results.Ok(response);
@@ -21,6 +22,12 @@ public static class EventEndpoints
             catch (InvalidEventException ex)
             {
                 return Results.BadRequest(new ErrorResponse("ValidationError", ex.Message, Activity.Current?.TraceId.ToString()));
+            }
+            catch (AccountServiceUnavailableException ex)
+            {
+                return Results.Json(
+                    new ErrorResponse("AccountServiceUnavailable", $"The event was recorded but could not be applied: {ex.Message}", Activity.Current?.TraceId.ToString()),
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
             }
         });
 
@@ -39,6 +46,23 @@ public static class EventEndpoints
 
             var results = await events.ListByAccountAsync(account, ct);
             return Results.Ok(results);
+        });
+
+        app.MapGet("/accounts/{accountId}/balance", async (string accountId, AccountServiceClient accountClient, CancellationToken ct) =>
+        {
+            try
+            {
+                var balance = await accountClient.GetBalanceAsync(accountId, ct);
+                return balance is null
+                    ? Results.NotFound(new ErrorResponse("NotFound", $"Account '{accountId}' not found.", Activity.Current?.TraceId.ToString()))
+                    : Results.Ok(balance);
+            }
+            catch (AccountServiceUnavailableException ex)
+            {
+                return Results.Json(
+                    new ErrorResponse("AccountServiceUnavailable", $"Cannot retrieve balance: {ex.Message}", Activity.Current?.TraceId.ToString()),
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
         });
 
         app.MapGet("/health", async (EventDbContext db, CancellationToken ct) =>
