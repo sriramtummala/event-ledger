@@ -21,7 +21,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\EventGateway\EventGateway.csproj" />
-    <ProjectReference Include="..\..\src\AccountService\AccountService.csproj" />
+    <ProjectReference Include="..\..\src\AccountService\AccountService.csproj" Aliases="AccountServiceAssembly" />
   </ItemGroup>
 
 </Project>
